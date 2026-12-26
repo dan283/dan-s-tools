@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EXIF Photo Sorter</title>
+<style>
+:root{
+  --bg:#111418;--panel:#181d23;--panel2:#20262e;--text:#eef3f7;--muted:#9ba7b3;
+  --line:#303945;--accent:#77b7ff;--good:#69d18c;--warn:#ffcc66;--bad:#ff7676;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:24px}
+h1{font-size:26px;margin:0 0 4px} .sub{color:var(--muted);margin-bottom:20px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.full{grid-column:1/-1}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+label{display:block;color:#cbd5df;font-weight:600;margin-bottom:6px}
+input,select,button{font:inherit}
+input[type=text],select{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 10px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>*{flex:1}.row .auto{flex:0 0 auto}
+button{border:1px solid var(--line);background:#252c35;color:var(--text);padding:9px 13px;border-radius:8px;cursor:pointer}
+button.primary{background:var(--accent);color:#09111a;border-color:transparent;font-weight:700}
+button.danger{background:#432626;color:#ffdada}
+button:disabled{opacity:.45;cursor:not-allowed}
+.small{font-size:12px;color:var(--muted)}
+.pills{display:flex;gap:7px;flex-wrap:wrap}.pill{padding:7px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);cursor:pointer}
+.pill.active{outline:2px solid var(--accent)}
+.check{display:flex;gap:8px;align-items:center}.check input{width:auto}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.stat{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px}
+.stat b{display:block;font-size:20px}
+.progress{height:10px;background:#0b0e11;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.bar{height:100%;width:0;background:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:12px} th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:0;background:var(--panel);z-index:2}
+.scroll{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}
+code{background:#0e1115;padding:2px 5px;border-radius:4px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.full{grid-column:auto}.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>EXIF Photo Sorter</h1>
+  <div class="sub">Sort a messy photo folder into clean subfolders using EXIF capture date, with safe fallbacks and dry-run preview.</div>
+
+  <div class="grid">
+    <div class="card">
+      <label>1. Source folder</label>
+      <div class="row">
+        <button id="pickSource" class="primary">Choose source folder</button>
+        <span id="sourceName" class="small">Nothing selected</span>
+      </div>
+      <div class="small" style="margin-top:8px">Chrome / Edge recommended. The browser will ask for folder permission.</div>
+    </div>
+
+    <div class="card">
+      <label>2. Destination folder</label>
+      <div class="row">
+        <button id="pickDest">Choose destination</button>
+        <span id="destName" class="small">Defaults to source folder</span>
+      </div>
+      <div class="small" style="margin-top:8px">Use a separate destination for the safest workflow.</div>
+    </div>
+
+    <div class="card full">
+      <label>3. Preset</label>
+      <div class="pills" id="presets">
+        <button class="pill active" data-preset="ym">Year / Month</button>
+        <button class="pill" data-preset="ymd">Year / Month / Day</button>
+        <button class="pill" data-preset="year">Year only</button>
+        <button class="pill" data-preset="camera">Year / Camera</button>
+        <button class="pill" data-preset="media">Year / Month / Photos-Videos</button>
+        <button class="pill" data-preset="custom">Custom</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Folder pattern</label>
+      <input id="pattern" type="text" value="{YYYY}/{MM} - {Month}">
+      <div class="small" style="margin-top:8px">
+        Tokens: <code>{YYYY}</code> <code>{YY}</code> <code>{MM}</code> <code>{Month}</code> <code>{DD}</code> <code>{Camera}</code> <code>{Type}</code>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>File action</label>
+      <select id="action">
+        <option value="copy" selected>Copy files (recommended)</option>
+        <option value="move">Move files (copy, verify, then delete source)</option>
+      </select>
+      <div class="small" style="margin-top:8px">Move is intentionally conservative and only deletes after a successful write.</div>
+    </div>
+
+    <div class="card">
+      <label>Date priority</label>
+      <select id="datePriority">
+        <option value="exif" selected>EXIF capture date → file modified date</option>
+        <option value="modified">File modified date only</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <label>Duplicate / name collision</label>
+      <select id="collision">
+        <option value="rename" selected>Keep both, add _2, _3…</option>
+        <option value="skip">Skip if same filename exists</option>
+        <option value="overwrite">Overwrite destination file</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <label>Filename mode</label>
+      <select id="filenameMode">
+        <option value="original" selected>Keep original filename</option>
+        <option value="prefixDate">Prefix original with date</option>
+        <option value="suffixDate">Add date before extension</option>
+        <option value="replaceDate">Replace filename with date</option>
+        <option value="replaceDateTime">Replace filename with date + time</option>
+      </select>
+      <div class="small" style="margin-top:8px">
+        Examples: <code>2026-08-25_IMG_1234.jpg</code>, <code>IMG_1234_2026-08-25.jpg</code>, or <code>2026-08-25_14-32-11.jpg</code>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Date format for filenames</label>
+      <select id="filenameDateFormat">
+        <option value="ymd" selected>YYYY-MM-DD</option>
+        <option value="ymd_hms">YYYY-MM-DD_HH-MM-SS</option>
+        <option value="compact">YYYYMMDD_HHMMSS</option>
+      </select>
+      <div class="small" style="margin-top:8px">Uses EXIF capture date when available, otherwise the selected fallback date.</div>
+    </div>
+
+    <div class="card full">
+      <div class="row">
+        <label class="check auto"><input type="checkbox" id="recursive" checked> Scan subfolders recursively</label>
+        <label class="check auto"><input type="checkbox" id="includeVideos" checked> Include videos</label>
+        <label class="check auto"><input type="checkbox" id="includeOther"> Include other files</label>
+        <label class="check auto"><input type="checkbox" id="unknownFolder" checked> Put undated files in <code>Unknown Date</code></label>
+      </div>
+    </div>
+
+    <div class="card full">
+      <div class="row">
+        <button id="scan" class="primary" disabled>Scan & Preview</button>
+        <button id="run" disabled>Run Sort</button>
+        <button id="clear">Clear Preview</button>
+      </div>
+      <div style="margin-top:12px" class="progress"><div class="bar" id="bar"></div></div>
+      <div id="status" class="small" style="margin-top:8px">Choose a source folder to begin.</div>
+    </div>
+
+    <div class="card full">
+      <div class="stats">
+        <div class="stat"><span class="small">Found</span><b id="sFound">0</b></div>
+        <div class="stat"><span class="small">EXIF dated</span><b id="sExif">0</b></div>
+        <div class="stat"><span class="small">Fallback dated</span><b id="sFallback">0</b></div>
+        <div class="stat"><span class="small">Undated</span><b id="sUnknown">0</b></div>
+        <div class="stat"><span class="small">Folders</span><b id="sFolders">0</b></div>
+      </div>
+    </div>
+
+    <div class="card full">
+      <label>Preview</label>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Source</th><th>Date source</th><th>Capture date</th><th>Destination</th></tr></thead>
+          <tbody id="preview"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let sourceHandle = null, destHandle = null, plan = [];
+const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const imageExt = new Set(["jpg","jpeg","png","webp","gif","bmp","tif","tiff","heic","heif","avif"]);
+const videoExt = new Set(["mp4","mov","m4v","avi","mkv","webm","3gp","mts","m2ts"]);
+
+const presets = {
+  ym:"{YYYY}/{MM} - {Month}",
+  ymd:"{YYYY}/{MM} - {Month}/{YYYY}-{MM}-{DD}",
+  year:"{YYYY}",
+  camera:"{YYYY}/{Camera}",
+  media:"{YYYY}/{MM} - {Month}/{Type}"
+};
+
+function setStatus(t, cls=""){ $("#status").className="small "+cls; $("#status").textContent=t; }
+function setProgress(x){ $("#bar").style.width = `${Math.max(0,Math.min(100,x))}%`; }
+function extOf(name){ const i=name.lastIndexOf("."); return i<0?"":name.slice(i+1).toLowerCase(); }
+function mediaType(name){
+  const e=extOf(name);
+  if(imageExt.has(e)) return "Photos";
+  if(videoExt.has(e)) return "Videos";
+  return "Other";
+}
+function safeSegment(s){
+  return String(s || "Unknown").replace(/[<>:"\\|?*\x00-\x1F]/g,"_").replace(/[. ]+$/g,"").trim() || "Unknown";
+}
+function formatFolder(pattern, date, camera, type){
+  if(!date) return "Unknown Date";
+  const YYYY=String(date.getFullYear()), YY=YYYY.slice(-2), MM=String(date.getMonth()+1).padStart(2,"0"), DD=String(date.getDate()).padStart(2,"0");
+  const map={"{YYYY}":YYYY,"{YY}":YY,"{MM}":MM,"{Month}":months[date.getMonth()],"{DD}":DD,"{Camera}":safeSegment(camera||"Unknown Camera"),"{Type}":type};
+  let out=pattern;
+  for(const [k,v] of Object.entries(map)) out=out.split(k).join(v);
+  return out.split("/").map(safeSegment).filter(Boolean).join("/");
+}
+function splitName(name){
+  const i=name.lastIndexOf(".");
+  if(i<=0) return {base:name, ext:""};
+  return {base:name.slice(0,i), ext:name.slice(i)};
+}
+function filenameDate(date, format){
+  if(!date) return "Unknown-Date";
+  const YYYY=String(date.getFullYear());
+  const MM=String(date.getMonth()+1).padStart(2,"0");
+  const DD=String(date.getDate()).padStart(2,"0");
+  const HH=String(date.getHours()).padStart(2,"0");
+  const mm=String(date.getMinutes()).padStart(2,"0");
+  const SS=String(date.getSeconds()).padStart(2,"0");
+  if(format==="ymd_hms") return `${YYYY}-${MM}-${DD}_${HH}-${mm}-${SS}`;
+  if(format==="compact") return `${YYYY}${MM}${DD}_${HH}${mm}${SS}`;
+  return `${YYYY}-${MM}-${DD}`;
+}
+function buildOutputName(originalName, date){
+  const mode=$("#filenameMode").value;
+  if(mode==="original") return originalName;
+  const {base,ext}=splitName(originalName);
+  const fmt=$("#filenameDateFormat").value;
+  let stamp=filenameDate(date,fmt);
+  if(mode==="replaceDateTime" && fmt==="ymd") stamp=filenameDate(date,"ymd_hms");
+  if(mode==="prefixDate") return `${stamp}_${base}${ext}`;
+  if(mode==="suffixDate") return `${base}_${stamp}${ext}`;
+  if(mode==="replaceDate" || mode==="replaceDateTime") return `${stamp}${ext}`;
+  return originalName;
+}
+function parseExifDateString(s){
+  const m=String(s||"").match(/(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if(!m) return null;
+  const d=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6]);
+  return isNaN(d)?null:d;
+}
+
+async function readJpegExif(file){
+  const head = await file.slice(0, 1024*1024).arrayBuffer();
+  const v = new DataView(head);
+  if(v.byteLength<4 || v.getUint16(0,false)!==0xFFD8) return {};
+  let off=2;
+  while(off+4<v.byteLength){
+    if(v.getUint8(off)!==0xFF){ off++; continue; }
+    const marker=v.getUint8(off+1); off+=2;
+    if(marker===0xD9 || marker===0xDA) break;
+    if(off+2>v.byteLength) break;
+    const len=v.getUint16(off,false);
+    if(marker===0xE1 && len>=8 && off+len<=v.byteLength){
+      const exif = String.fromCharCode(...new Uint8Array(head,off+2,4));
+      if(exif==="Exif"){
+        const tiff=off+8;
+        const le=v.getUint16(tiff,false)===0x4949;
+        const u16=(p)=>v.getUint16(p,le), u32=(p)=>v.getUint32(p,le);
+        if(u16(tiff+2)!==42) return {};
+        const readAscii=(entry, count, valueOffset)=>{
+          let p = count<=4 ? entry+8 : tiff+valueOffset;
+          if(p<0 || p+count>v.byteLength) return "";
+          let s=""; for(let i=0;i<count;i++){ const c=v.getUint8(p+i); if(c===0) break; s+=String.fromCharCode(c); } return s.trim();
+        };
+        const parseIFD=(ifdOff)=>{
+          const base=tiff+ifdOff; if(base<0 || base+2>v.byteLength) return [];
+          const n=u16(base), rows=[];
+          for(let i=0;i<n;i++){
+            const p=base+2+i*12; if(p+12>v.byteLength) break;
+            rows.push({tag:u16(p),type:u16(p+2),count:u32(p+4),val:u32(p+8),p});
+          }
+          return rows;
+        };
+        let model="", make="", dto=null, dt=null, exifPtr=null;
+        for(const e of parseIFD(u32(tiff+4))){
+          if(e.tag===0x0110 && e.type===2) model=readAscii(e.p,e.count,e.val);
+          if(e.tag===0x010F && e.type===2) make=readAscii(e.p,e.count,e.val);
+          if(e.tag===0x0132 && e.type===2) dt=parseExifDateString(readAscii(e.p,e.count,e.val));
+          if(e.tag===0x8769) exifPtr=e.val;
+        }
+        if(exifPtr){
+          for(const e of parseIFD(exifPtr)){
+            if((e.tag===0x9003 || e.tag===0x9004) && e.type===2){
+              const d=parseExifDateString(readAscii(e.p,e.count,e.val));
+              if(e.tag===0x9003 && d) dto=d;
+              else if(!dt && d) dt=d;
+            }
+          }
+        }
+        return {date:dto||dt, camera:[make,model].filter(Boolean).join(" ").trim()};
+      }
+    }
+    off += len;
+  }
+  return {};
+}
+
+async function metadataFor(file){
+  if($("#datePriority").value==="modified") return {date:new Date(file.lastModified), source:"Modified", camera:""};
+  const e=extOf(file.name);
+  if(e==="jpg" || e==="jpeg"){
+    try{
+      const ex=await readJpegExif(file);
+      if(ex.date) return {date:ex.date, source:"EXIF", camera:ex.camera||""};
+    }catch(_){}
+  }
+  if(file.lastModified) return {date:new Date(file.lastModified), source:"Modified", camera:""};
+  return {date:null, source:"Unknown", camera:""};
+}
+
+async function walk(dirHandle, prefix="", recursive=true, root=dirHandle){
+  const out=[];
+  for await (const [name,handle] of dirHandle.entries()){
+    const rel=prefix?prefix+"/"+name:name;
+    if(handle.kind==="file") out.push({handle,rel,parent:dirHandle,name});
+    else if(handle.kind==="directory" && recursive) out.push(...await walk(handle,rel,recursive,root));
+  }
+  return out;
+}
+
+async function getDirPath(root, path, create=true){
+  let d=root;
+  for(const seg of path.split("/").filter(Boolean)) d=await d.getDirectoryHandle(seg,{create});
+  return d;
+}
+
+async function uniqueName(dir, name){
+  const mode=$("#collision").value;
+  try{
+    await dir.getFileHandle(name);
+    if(mode==="skip") return null;
+    if(mode==="overwrite") return name;
+  }catch(_){ return name; }
+  const dot=name.lastIndexOf("."), base=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):"";
+  for(let i=2;i<100000;i++){
+    const n=`${base}_${i}${ext}`;
+    try{ await dir.getFileHandle(n); }catch(_){ return n; }
+  }
+  throw new Error("Too many filename collisions");
+}
+
+async function copyFile(srcFile, dstHandle){
+  const writable=await dstHandle.createWritable();
+  await writable.write(await srcFile.arrayBuffer());
+  await writable.close();
+}
+
+$("#pickSource").onclick=async()=>{
+  if(!window.showDirectoryPicker) return alert("This browser does not support folder access. Please use Chrome or Edge.");
+  try{
+    sourceHandle=await showDirectoryPicker({mode:"readwrite"});
+    $("#sourceName").textContent=sourceHandle.name;
+    $("#scan").disabled=false;
+    if(!destHandle) $("#destName").textContent="Source folder: "+sourceHandle.name;
+    setStatus("Source selected. Choose a preset, then Scan & Preview.");
+  }catch(_){}
+};
+$("#pickDest").onclick=async()=>{
+  try{
+    destHandle=await showDirectoryPicker({mode:"readwrite"});
+    $("#destName").textContent=destHandle.name;
+  }catch(_){}
+};
+
+$("#presets").onclick=e=>{
+  const b=e.target.closest("[data-preset]"); if(!b)return;
+  document.querySelectorAll(".pill").forEach(x=>x.classList.remove("active")); b.classList.add("active");
+  const p=b.dataset.preset; if(presets[p]) $("#pattern").value=presets[p];
+};
+
+$("#clear").onclick=()=>{
+  plan=[]; $("#preview").innerHTML=""; $("#run").disabled=true; setProgress(0);
+  ["sFound","sExif","sFallback","sUnknown","sFolders"].forEach(id=>$("#"+id).textContent="0");
+  setStatus(sourceHandle?"Preview cleared.":"Choose a source folder to begin.");
+};
+
+$("#scan").onclick=async()=>{
+  if(!sourceHandle)return;
+  plan=[]; $("#preview").innerHTML=""; $("#run").disabled=true; setProgress(0);
+  const recursive=$("#recursive").checked, incVid=$("#includeVideos").checked, incOther=$("#includeOther").checked;
+  const pattern=$("#pattern").value.trim() || "{YYYY}/{MM} - {Month}";
+  setStatus("Scanning files…");
+  let entries=await walk(sourceHandle,"",recursive);
+  entries=entries.filter(x=>{
+    const t=mediaType(x.name); return t==="Photos" || (t==="Videos"&&incVid) || (t==="Other"&&incOther);
+  });
+  const folders=new Set(); let exif=0, fallback=0, unknown=0;
+  for(let i=0;i<entries.length;i++){
+    const en=entries[i], file=await en.handle.getFile(), m=await metadataFor(file);
+    if(m.source==="EXIF")exif++; else if(m.source==="Modified")fallback++; else unknown++;
+    let folder = formatFolder(pattern,m.date,m.camera,mediaType(file.name));
+    if(!m.date && !$("#unknownFolder").checked) folder="";
+    folders.add(folder);
+    const outputName=buildOutputName(file.name,m.date);
+    plan.push({...en,file,date:m.date,dateSource:m.source,camera:m.camera,folder,outputName});
+    setProgress(entries.length?((i+1)/entries.length*100):100);
+  }
+  $("#sFound").textContent=plan.length; $("#sExif").textContent=exif; $("#sFallback").textContent=fallback; $("#sUnknown").textContent=unknown; $("#sFolders").textContent=folders.size;
+  const tbody=$("#preview");
+  const frag=document.createDocumentFragment();
+  for(const p of plan.slice(0,2000)){
+    const tr=document.createElement("tr");
+    const date=p.date?p.date.toLocaleString():"—";
+    tr.innerHTML=`<td>${escapeHtml(p.rel)}</td><td>${p.dateSource}</td><td>${escapeHtml(date)}</td><td>${escapeHtml((p.folder?p.folder+"/":"")+p.outputName)}</td>`;
+    frag.appendChild(tr);
+  }
+  tbody.appendChild(frag);
+  if(plan.length>2000){
+    const tr=document.createElement("tr"); tr.innerHTML=`<td colspan="4">Preview limited to first 2000 files.</td>`; tbody.appendChild(tr);
+  }
+  $("#run").disabled=plan.length===0;
+  setStatus(`Preview ready: ${plan.length} file(s). Nothing has been changed yet.`,"good");
+};
+
+$("#run").onclick=async()=>{
+  if(!plan.length||!sourceHandle)return;
+  const root=destHandle||sourceHandle, action=$("#action").value;
+  if(action==="move" && !confirm(`Move ${plan.length} files? Each file will be copied, then the original deleted only after a successful write.`)) return;
+  $("#run").disabled=true; $("#scan").disabled=true; setProgress(0);
+  let done=0, skipped=0, failed=0;
+  for(let i=0;i<plan.length;i++){
+    const p=plan[i];
+    try{
+      // Avoid moving a file onto itself when destination=root and folder is empty.
+      if(action==="move" && root===sourceHandle && !p.folder && !p.rel.includes("/")){ skipped++; continue; }
+      const dir=await getDirPath(root,p.folder,true);
+      const outName=await uniqueName(dir,p.outputName);
+      if(outName===null){skipped++; continue;}
+      const dst=await dir.getFileHandle(outName,{create:true});
+      const fresh=await p.handle.getFile();
+      await copyFile(fresh,dst);
+      if(action==="move"){
+        // Basic size verification before delete.
+        const check=await dst.getFile();
+        if(check.size!==fresh.size) throw new Error("Verification failed");
+        await p.parent.removeEntry(p.name);
+      }
+      done++;
+    }catch(err){
+      console.error(p.rel,err); failed++;
+    }
+    setProgress((i+1)/plan.length*100);
+    setStatus(`Processing ${i+1}/${plan.length} — completed ${done}, skipped ${skipped}, failed ${failed}`);
+  }
+  $("#scan").disabled=false;
+  setStatus(`Finished. Completed ${done}, skipped ${skipped}, failed ${failed}.`,failed?"warn":"good");
+};
+
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));}
+</script>
+</body>
+</html>
